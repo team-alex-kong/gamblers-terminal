@@ -3,6 +3,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -44,6 +45,39 @@ def test_build_street_rows_gap_loss_and_existing() -> None:
     assert out == [
         {"date": "2025-10-20", "street_eps": 10.0, "street_eps_q": "[1.0, 2.0, 3.0, 4.0]", "street_pe": 10.0},
         {"date": "2027-01-21", "street_eps": -9.0, "street_eps_q": "[-12.0, 1.0, 1.0, 1.0]", "street_pe": None},
+    ]
+
+
+def test_build_street_rows_aligns_live_crawl_timezone() -> None:
+    quarters = [
+        (date(2025, 1, 15), 1.0),
+        (date(2025, 4, 15), 2.0),
+        (date(2025, 7, 15), 3.0),
+        (date(2025, 10, 15), 4.0),   # sum = 10.0
+        (date(2026, 1, 6), 6.0),     # new quarter on Tue Jan 6 -> sum = 15.0
+    ]
+    bars = pd.DataFrame(
+        {"Close": [100.0, 150.0], "Volume": [1, 1]},
+        index=pd.DatetimeIndex(["2026-01-05", "2026-01-06"]),
+    )
+    ny = ZoneInfo("America/New_York")
+    rows: list[dict[str, Any]] = [
+        # Pre-live Wayback row (date < first_live_date, has forward_pe) -> stays on Jan 5
+        {"date": "2026-01-05", "street_eps": None, "forward_pe": 11.0},
+        # Live-era row without last_crawl_at -> defaults to 14:41+08:00 (01:41 EST) -> Mon Jan 5
+        {"date": "2026-01-06", "street_eps": None, "forward_pe": 12.0},
+        # Intraday crawl: Tue 22:30+08:00 == Tue 09:30 EST (< 16:00 close) -> Mon Jan 5 (no lookahead)
+        {"date": "2026-01-06", "street_eps": None, "last_crawl_at": "2026-01-06T22:30:00+08:00"},
+        # Post-close crawl: Wed 05:30+08:00 == Tue 16:30 EST (>= 16:00 close) -> Tue Jan 6
+        {"date": "2026-01-07", "street_eps": None, "last_crawl_at": "2026-01-07T05:30:00+08:00"},
+    ]
+    out = [(r["date"], r["street_eps"], r["street_pe"])
+           for r in bs.build_street_rows(rows, quarters, bars, tz=ny, first_live_date="2026-01-06")]
+    assert out == [
+        ("2026-01-05", 10.0, 10.0),
+        ("2026-01-06", 10.0, 10.0),
+        ("2026-01-06", 10.0, 10.0),
+        ("2026-01-07", 15.0, 10.0),
     ]
 
 

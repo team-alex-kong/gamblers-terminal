@@ -10,9 +10,10 @@ Usage (from repo root or modules/pe_monitor/):
 import argparse
 import json
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 import yfinance as yf
@@ -44,22 +45,40 @@ def _reported_quarters(yt: yf.Ticker) -> list[tuple[date, float]]:
     return sorted(by_date.items())
 
 
+def _as_of_date(row: dict[str, Any], tz: ZoneInfo | None, first_live_date: str | None = None) -> date:
+    """Exchange trading date observed by `row`, aligning +08:00 live snapshots."""
+    raw = row.get("last_crawl_at")
+    if not raw and first_live_date and row["date"] >= first_live_date:
+        raw = f'{row["date"]}T14:41:00+08:00'
+    if tz is not None and isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw)
+            if dt.tzinfo is not None:
+                local = dt.astimezone(tz)
+                return local.date() - timedelta(days=1) if local.hour < 16 else local.date()
+        except ValueError:
+            pass
+    return date.fromisoformat(row["date"])
+
+
 def build_street_rows(
     existing_rows: list[dict[str, Any]],
     quarters: list[tuple[date, float]],
     bars: pd.DataFrame,
+    tz: ZoneInfo | None = None,
+    first_live_date: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build additive `street_*` updates for existing rows lacking `street_eps`."""
     todo = [r for r in existing_rows if r.get("street_eps") is None]
     if not todo or len(quarters) < 4 or bars.empty:
         return []
-    idx = pd.DatetimeIndex([r["date"] for r in todo])
+    as_of = [_as_of_date(r, tz, first_live_date) for r in todo]
+    idx = pd.DatetimeIndex(as_of)
     closes = bars["Close"].reindex(idx, method="ffill", tolerance=pd.Timedelta(days=PRICE_TOLERANCE_DAYS))
     out: list[dict[str, Any]] = []
-    for r, close in zip(todo, closes, strict=True):
+    for r, d, close in zip(todo, as_of, closes, strict=True):
         if pd.isna(close) or float(close) <= 0:
             continue
-        d = date.fromisoformat(r["date"])
         applicable = [q for q in quarters if q[0] <= d]
         if len(applicable) < 4:
             continue
@@ -85,6 +104,7 @@ def backfill_ticker(
     *,
     dry_run: bool = False,
     today: date | None = None,
+    first_live_date: str | None = None,
 ) -> tuple[int, str]:
     """Fill NULL `street_*` columns for `ticker` over the last `days` calendar days."""
     ref = today or date.today()
@@ -100,9 +120,14 @@ def backfill_ticker(
     quarters = _reported_quarters(yt)
     if len(quarters) < 4:
         return 0, "fewer than 4 reported quarters"
+    tz_name = info.get("exchangeTimezoneName") or info.get("timeZoneFullName")
+    try:
+        tz = ZoneInfo(tz_name) if isinstance(tz_name, str) else None
+    except ZoneInfoNotFoundError:
+        tz = None
     bar_start = (date.fromisoformat(existing[0]["date"]) - timedelta(days=PRICE_TOLERANCE_DAYS)).isoformat()
     bars = fetcher.fetch_daily_bars(ticker, bar_start)
-    updates = build_street_rows(existing, quarters, bars)
+    updates = build_street_rows(existing, quarters, bars, tz=tz, first_live_date=first_live_date)
     if not updates:
         return 0, "nothing to fill"
     if dry_run:
@@ -132,7 +157,10 @@ def main(argv: list[str] | None = None) -> None:
     ok = skipped = 0
     for t in tickers:
         try:
-            filled, status = backfill_ticker(t, cfg["database_path"], args.days, dry_run=args.dry_run)
+            filled, status = backfill_ticker(
+                t, cfg["database_path"], args.days,
+                dry_run=args.dry_run, first_live_date=cfg.get("first_live_collection_date"),
+            )
             if filled:
                 print(f"  {t}: +{filled} filled ({status})")
                 ok += 1
