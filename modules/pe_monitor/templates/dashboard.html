@@ -504,7 +504,7 @@ const COLUMN_DEFS = [
   {field: "ttm_pe", headerName: "TTM P/E", type: "numericColumn", flex: 1,
     cellRenderer: p => peCell(p.value, "ttm_pe", "trailing_eps", p.data, Y.stats(p.data.ticker))},
   {field: "street_pe", headerName: "Street P/E", type: "numericColumn", cellDataType: "number", flex: 1,
-    headerTooltip: "Price ÷ sum of last 4 quarters' street (company/analyst-adjusted) EPS from Yahoo earnings history. USD reporters only.",
+    headerTooltip: "Price ÷ sum of last 4 quarters' street (company/analyst-adjusted) EPS from Yahoo earnings history. Same-currency reporters only.",
     cellRenderer: p => p.data.street_eps == null ? "—"
       : peCell(p.value, "street_pe", "street_eps", p.data, Y.analysis(p.data.ticker))},
   {field: "forward_pe", headerName: "Fwd P/E", type: "numericColumn", flex: 1,
