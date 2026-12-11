@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS history (
     forward_pe_ibes    REAL,
     last_crawl_at      TEXT,
     street_eps         REAL,
+    street_eps_q       TEXT,
     street_pe          REAL,
     PRIMARY KEY (ticker, date)
 );
@@ -32,7 +33,7 @@ ROW_COLS = (
     "date", "name", "currency", "price", "volume",
     "trailing_eps", "forward_eps", "ttm_pe", "forward_pe",
     "analyst_count", "financial_currency", "forward_eps_native",
-    "forward_pe_ibes", "last_crawl_at", "street_eps", "street_pe",
+    "forward_pe_ibes", "last_crawl_at", "street_eps", "street_eps_q", "street_pe",
 )
 
 _MIGRATIONS = (
@@ -43,6 +44,7 @@ _MIGRATIONS = (
     ("forward_pe_ibes",    "ALTER TABLE history ADD COLUMN forward_pe_ibes REAL"),
     ("last_crawl_at",      "ALTER TABLE history ADD COLUMN last_crawl_at TEXT"),
     ("street_eps",         "ALTER TABLE history ADD COLUMN street_eps REAL"),
+    ("street_eps_q",       "ALTER TABLE history ADD COLUMN street_eps_q TEXT"),
     ("street_pe",          "ALTER TABLE history ADD COLUMN street_pe REAL"),
 )
 

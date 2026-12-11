@@ -11,6 +11,7 @@ Two backends:
 `get_fetcher(ticker)` dispatches by suffix.
 """
 
+import json
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
@@ -33,13 +34,19 @@ def fetch_daily_bars(ticker: str, start: str) -> pd.DataFrame:
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
-def street_ttm_eps(yt: yf.Ticker) -> float | None:
-    """Sum of the last 4 quarterly 'Reported EPS' (street basis), or None."""
+def street_ttm_quarters(yt: yf.Ticker) -> list[float] | None:
+    """Last 4 quarterly 'Reported EPS' (street basis), oldest-first, or None."""
     try:
         eps = yt.get_earnings_dates(limit=8).dropna(subset=["Reported EPS"]).sort_index()["Reported EPS"]
-        return float(eps.iloc[-4:].sum()) if len(eps) >= 4 else None
+        return [float(x) for x in eps.iloc[-4:]] if len(eps) >= 4 else None
     except Exception:
         return None
+
+
+def street_ttm_eps(yt: yf.Ticker) -> float | None:
+    """Sum of the last 4 quarterly 'Reported EPS' (street basis), or None."""
+    qs = street_ttm_quarters(yt)
+    return sum(qs) if qs is not None else None
 
 
 class YfinanceFetcher:
@@ -95,7 +102,8 @@ class YfinanceFetcher:
         if fwd_pe is None and price and forward_eps:
             fwd_pe = price / forward_eps
         # Reported EPS is in the reporting currency/ADR basis; USD/USD only for now.
-        street_eps = street_ttm_eps(yt) if trade_ccy == financial_currency == "USD" else None
+        street_qs = street_ttm_quarters(yt) if trade_ccy == financial_currency == "USD" else None
+        street_eps = sum(street_qs) if street_qs is not None else None
         street_pe = price / street_eps if price and street_eps and street_eps > 0 else None
 
         return {
@@ -113,6 +121,7 @@ class YfinanceFetcher:
             "forward_eps_native": forward_eps_native,
             "last_crawl_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "street_eps": street_eps,
+            "street_eps_q": json.dumps(street_qs) if street_qs is not None else None,
             "street_pe": street_pe,
         }
 

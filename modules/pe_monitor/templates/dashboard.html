@@ -132,14 +132,14 @@ canvas{width:100%!important;height:100%!important}
 .col-menu input{cursor:pointer;margin:0}
 .col-menu label.locked{opacity:.55;cursor:not-allowed}
 .prov-pop{
-  position:fixed;z-index:40;max-width:min(420px,calc(100vw - 24px));
+  position:fixed;z-index:40;max-width:min(480px,calc(100vw - 24px));
   background:var(--surface);border:1px solid var(--accent);border-radius:var(--radius);
   box-shadow:var(--shadow);padding:.6rem .8rem;font-size:.82rem;
 }
 .prov-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.35rem}
 .prov-title{color:var(--accent);font-weight:700;font-size:.76rem}
 .prov-close{background:none;border:0;color:var(--muted);cursor:pointer;font-size:1rem;line-height:1;padding:0}
-.prov-formula{font-variant-numeric:tabular-nums;white-space:nowrap}
+.prov-formula{font-variant-numeric:tabular-nums}
 .prov-meta{margin-top:.3rem;color:var(--muted);font-size:.76rem}
 .prov-meta:empty{display:none}
 .prov-pop a{color:var(--accent);text-decoration:none}
@@ -944,8 +944,18 @@ function initPeFormulaPopover() {
     ttm_pe:     {label: "TTM",    eps: "trailing_eps", epsUrl: Y.stats,    peUrl: Y.stats, meta: () => ""},
     forward_pe: {label: "Fwd",    eps: "forward_eps",  epsUrl: Y.analysis, peUrl: Y.stats, native: true,
                  meta: r => `AnalystCount: ${linkCell(fmtInt(r.analyst_count), Y.analysis(r.ticker))}`},
-    street_pe:  {label: "Street", eps: "street_eps",   epsUrl: Y.analysis, peUrl: null,
-                 meta: r => `Σ last 4 quarters' ${linkCell("Reported EPS", Y.analysis(r.ticker))} (street basis)`},
+    street_pe:  {label: "Street", eps: "street_eps",   epsUrl: Y.analysis, peUrl: null,    quarters: "street_eps_q",
+                 meta: r => `Last 4Q ${linkCell("Normalized EPS Actual", Y.analysis(r.ticker))} (street basis)`},
+  };
+  const fmtQuarters = raw => {
+    try {
+      const qs = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!Array.isArray(qs) || !qs.length || !qs.every(v => v != null && Number.isFinite(Number(v)))) return null;
+      return "(" + qs.map((v, i) => {
+        const n = Number(v) || 0;
+        return i ? (n < 0 ? `- ${fmt(-n)}` : `+ ${fmt(n)}`) : fmt(n);
+      }).join(" ") + ")";
+    } catch { return null; }
   };
   const pop = document.getElementById("prov-popover");
   let openedAt = 0;
@@ -966,9 +976,10 @@ function initPeFormulaPopover() {
     const rhs = mismatch ? `= ${fmt(calc)} <span class="crawl-warn">(shown ${peLink} ⚠)</span>` : `= ${peLink}`;
     const native = p.native && row.forward_eps_native != null
       ? ` <span class="ccy-native">(${fmtPrice(row.forward_eps_native, row.financial_currency)})</span>` : "";
+    const denom = (p.quarters && fmtQuarters(row[p.quarters])) || fmt(eps);
     pop.querySelector(".prov-title").textContent = `${row.ticker} · ${p.label} P/E`;
     pop.querySelector(".prov-formula").innerHTML = `${linkCell(fmt(row.price), Y.quote(row.ticker))} / ` +
-      `${linkCell(fmt(eps) + native, p.epsUrl(row.ticker))} ${rhs}`;
+      `${linkCell(denom + native, p.epsUrl(row.ticker))} ${rhs}`;
     pop.querySelector(".prov-meta").innerHTML = p.meta(row);
     openedAt = Date.now();
     pop.hidden = false;
