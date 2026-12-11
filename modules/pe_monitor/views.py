@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse
 
 from core.module import make_templates, periodic_job
 
-from . import config, scheduler, storage
+from . import config, display_px, scheduler, storage
 
 SLUG = "pe-monitor"
 
@@ -377,7 +377,7 @@ def api_history(
         if days:
             start_date = (date.today() - timedelta(days=days)).isoformat()
 
-    rows = _history_rows(cfg["database_path"], ticker, start_date, end_date)
+    rows = display_px.merge(ticker, _history_rows(cfg["database_path"], ticker, start_date, end_date))
     latest = storage.latest_value_date(cfg["database_path"], ticker, "date")
     open_end = bool(rows) and rows[-1]["date"] == latest
     return _downsample(rows, _pick_bucket(len(rows)), open_end)
@@ -387,7 +387,7 @@ def _hide_nonpositive_pe(row: dict[str, Any]) -> dict[str, Any]:
     """A P/E is a meaningful multiple only when positive; a non-positive value (a
     trailing or forecast loss) reads as undefined. The chart enforces this via
     interpolation; the latest-snapshot grid enforces it here."""
-    for c in ("ttm_pe", "forward_pe", "forward_pe_ibes"):
+    for c in ("ttm_pe", "forward_pe", "forward_pe_ibes", "street_pe"):
         if row.get(c) is not None and row[c] <= 0:
             row[c] = None
     return row
@@ -416,11 +416,13 @@ def lifespan() -> Iterator[None]:
     yield
 
 
-def scheduler_lifespan() -> AbstractContextManager[None]:
+def _tick() -> None:
     cfg = _cfg()
-    return periodic_job(
-        "pe_monitor",
-        lambda: scheduler.snapshot_all(cfg["tickers"], cfg["database_path"]),
-        cfg["fetch_interval_seconds"],
-        scheduler.Busy,
-    )
+    try:
+        scheduler.snapshot_all(cfg["tickers"], cfg["database_path"])
+    finally:
+        display_px.refresh(cfg["tickers"], cfg["database_path"])
+
+
+def scheduler_lifespan() -> AbstractContextManager[None]:
+    return periodic_job("pe_monitor", _tick, _cfg()["fetch_interval_seconds"], scheduler.Busy)
