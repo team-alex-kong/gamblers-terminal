@@ -371,6 +371,7 @@ function saveHidden() { localStorage.setItem("pe-hidden-series", JSON.stringify(
 // the line datasets; clicking a chip toggles that series across all charts.
 const PE_SERIES = [
   {label: "TTM P/E", color: "#ff9e1b"},
+  {label: "Street P/E", color: "#c084fc"},
   {label: "Forward P/E", color: "#ff5252"},
   {label: "Forward P/E (IBES)", color: "#2ecc71"},
 ];
@@ -720,9 +721,10 @@ function renderChart(ticker, xMin, xMax) {
     return;
   }
   const last = rows[rows.length - 1];
+  const streetHdr = last.street_eps != null ? ` · Street ${fmt(last.street_pe)}` : "";
   latestEl.textContent =
     `${last.name || ""} · ${fmtPrice(last.price, last.currency)} · ` +
-    `TTM ${fmt(last.ttm_pe)} · Fwd ${fmt(last.forward_pe)} · ` +
+    `TTM ${fmt(last.ttm_pe)}${streetHdr} · Fwd ${fmt(last.forward_pe)} · ` +
     `Vol ${fmtVolume(last.volume)} · ${last.date}`;
 
   priceContainer.innerHTML = `<canvas id="chart-price-${ticker}"></canvas>`;
@@ -763,9 +765,10 @@ function renderChart(ticker, xMin, xMax) {
   };
   const tint = (runs, c) => runs.map(b => ({...b, color: c}));
   const lossBandList = [
-    ...tint(lossOf("trailing_eps", "ttm_pe", false), "rgba(255,158,27,0.13)"),  // TTM loss
-    ...tint(lossRuns(r => r.forward_pe_loss), "rgba(255,82,82,0.13)"),           // fwd loss
-    ...tint(lossRuns(r => r.forward_pe_ibes_loss), "rgba(46,204,113,0.13)"),     // IBES loss
+    ...tint(lossOf("trailing_eps", "ttm_pe", false), "rgba(255,158,27,0.13)"),          // TTM loss
+    ...tint(lossRuns(r => r.street_eps != null && r.street_pe == null), "rgba(192,132,252,0.13)"), // street loss
+    ...tint(lossRuns(r => r.forward_pe_loss), "rgba(255,82,82,0.13)"),                   // fwd loss
+    ...tint(lossRuns(r => r.forward_pe_ibes_loss), "rgba(46,204,113,0.13)"),             // IBES loss
   ];
 
   const pinWidth = axis => { axis.width = Y_AXIS_WIDTH; };
@@ -812,6 +815,7 @@ function renderChart(ticker, xMin, xMax) {
     data: {
       datasets: [
         {label: "TTM P/E", data: pts("ttm_pe"), borderColor: "#ff9e1b", backgroundColor: "#ff9e1b", hidden: hiddenSeries.has("TTM P/E"), ...lineStyle},
+        {label: "Street P/E", data: pts("street_pe"), borderColor: "#c084fc", backgroundColor: "#c084fc", hidden: hiddenSeries.has("Street P/E"), ...lineStyle},
         {label: "Forward P/E", data: pts("forward_pe"), borderColor: "#ff5252", backgroundColor: "#ff5252", hidden: hiddenSeries.has("Forward P/E"), ...lineStyle,
          pointRadius: flagRadius("forward_pe_interpolated", 1.5), pointHoverRadius: flagRadius("forward_pe_interpolated", 4)},
         {label: "Forward P/E (IBES)", data: pts("forward_pe_ibes"), borderColor: "#2ecc71", backgroundColor: "#2ecc71", hidden: hiddenSeries.has("Forward P/E (IBES)"), ...lineStyle,

@@ -87,9 +87,9 @@ def _collapse_bucket(bucket_rows: list[dict[str, Any]], is_open: bool = False) -
         result["forward_pe"], result["forward_pe_loss"] = None, True
     if any(r.get("forward_pe_ibes_loss") for r in bucket_rows):
         result["forward_pe_ibes"], result["forward_pe_ibes_loss"] = None, True
-    if any(r.get("ttm_pe") is None and r.get("trailing_eps") is not None
-           for r in bucket_rows):
-        result["ttm_pe"] = None  # TTM band keys off null-PE-with-trailing-EPS
+    for pe_col, eps_col in (("ttm_pe", "trailing_eps"), ("street_pe", "street_eps")):
+        if any(r.get(pe_col) is None and r.get(eps_col) is not None for r in bucket_rows):
+            result[pe_col] = None  # band keys off null-PE-with-EPS
     return result
 
 

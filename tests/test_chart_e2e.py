@@ -121,7 +121,8 @@ def test_chart_aligns_and_shades_losses(live_server: str) -> None:
             o[t] = {price: [Math.round(px.left), Math.round(px.right)],
                     pe: [Math.round(x.left), Math.round(x.right)],
                     vol: [Math.round(vx.left), Math.round(vx.right)],
-                    bands: inst.pe.options.plugins.lossBands.bands.length};
+                    bands: inst.pe.options.plugins.lossBands.bands.length,
+                    series: inst.pe.data.datasets.map(d => d.label)};
           }
           return o;
         }""")
@@ -193,6 +194,7 @@ def test_chart_aligns_and_shades_losses(live_server: str) -> None:
     for t in ("AAA", "BBB"):
         assert diag[t]["pe"] == diag[t]["vol"], f"{t}: volume x-axis misaligned with lines"
         assert diag[t]["price"] == diag[t]["pe"], f"{t}: price x-axis misaligned with lines"
+        assert diag[t]["series"] == ["TTM P/E", "Street P/E", "Forward P/E", "Forward P/E (IBES)"]
     # loss shading: present for the loss-maker, absent for the clean name
     assert diag["AAA"]["bands"] >= 1, "loss-making ticker should be shaded"
     assert diag["BBB"]["bands"] == 0, "always-profitable ticker should have no shading"
