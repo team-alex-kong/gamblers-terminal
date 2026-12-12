@@ -34,6 +34,17 @@ def fetch_daily_bars(ticker: str, start: str) -> pd.DataFrame:
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
+def earnings_currency(yt: yf.Ticker, fallback: str | None) -> str | None:
+    """Currency of Yahoo's Analysis/Earnings EPS series, falling back to `fallback`."""
+    try:
+        ee = yt.earnings_estimate
+        if ee is not None and not ee.empty and "currency" in ee.columns and pd.notna(v := ee["currency"].iloc[0]) and v:
+            return str(v)
+    except Exception:  # noqa: S110
+        pass
+    return fallback
+
+
 def street_ttm_quarters(yt: yf.Ticker) -> list[float] | None:
     """Last 4 quarterly 'Reported EPS' (street basis), oldest-first, or None."""
     try:
@@ -95,8 +106,9 @@ class YfinanceFetcher:
         # display layers show non-positive forward P/E as N/A.
         if fwd_pe is None and price and forward_eps:
             fwd_pe = price / forward_eps
-        # Reported EPS is in reporting currency; same-currency reporters only.
-        street_qs = street_ttm_quarters(yt) if trade_ccy and trade_ccy == financial_currency else None
+        # Reported EPS is in Yahoo's earnings currency; same-currency only.
+        eps_ccy = earnings_currency(yt, financial_currency)
+        street_qs = street_ttm_quarters(yt) if trade_ccy and trade_ccy == eps_ccy else None
         street_eps = sum(street_qs) if street_qs is not None else None
         street_pe = price / street_eps if price and street_eps and street_eps > 0 else None
 

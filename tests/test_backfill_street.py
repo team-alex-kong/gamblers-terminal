@@ -85,7 +85,8 @@ def test_backfill_ticker_additive_and_currency_gated(monkeypatch: pytest.MonkeyP
     db = str(tmp_path / "pe.db")
     storage.init_db(db)
     storage.append_snapshot(db, "AAA", {"date": "2026-01-05", "price": 50.0, "ttm_pe": 12.0})
-    storage.append_snapshot(db, "AAA", {"date": "2026-01-06", "price": 52.0, "ttm_pe": 13.0, "street_eps": 9.0, "street_pe": 5.0})
+    storage.append_snapshot(db, "AAA", {"date": "2026-01-06", "price": 52.0, "ttm_pe": 13.0, "street_eps": 13.0, "street_pe": 4.0})
+    storage.append_snapshot(db, "TSM", {"date": "2026-01-05", "price": 200.0})
     storage.append_snapshot(db, "ADR", {"date": "2026-01-05", "price": 80.0})
 
     ed = pd.DataFrame(
@@ -94,17 +95,22 @@ def test_backfill_ticker_additive_and_currency_gated(monkeypatch: pytest.MonkeyP
     )
     bars = pd.DataFrame({"Close": [200.0], "Volume": [10]}, index=pd.DatetimeIndex(["2026-01-05"]))
     infos = {
-        "AAA": {"currency": "USD", "financialCurrency": "USD"},
-        "ADR": {"currency": "USD", "financialCurrency": "CNY"},
+        "AAA": ({"currency": "USD", "financialCurrency": "USD"}, pd.DataFrame()),
+        "TSM": ({"currency": "USD", "financialCurrency": "TWD"}, pd.DataFrame({"currency": ["USD"]})),
+        "ADR": ({"currency": "USD", "financialCurrency": "CNY"}, pd.DataFrame({"currency": ["CNY"]})),
     }
-    monkeypatch.setattr("modules.pe_monitor.backfill.backfill_street_pe.yf.Ticker", lambda t: SimpleNamespace(info=infos[t], get_earnings_dates=lambda limit: ed))
+    monkeypatch.setattr(
+        "modules.pe_monitor.backfill.backfill_street_pe.yf.Ticker",
+        lambda t: SimpleNamespace(info=infos[t][0], earnings_estimate=infos[t][1], get_earnings_dates=lambda limit: ed),
+    )
     monkeypatch.setattr(fetcher, "fetch_daily_bars", lambda _t, _s: bars)
 
     assert bs.backfill_ticker("ADR", db, 30, today=date(2026, 1, 10)) == (0, "ineligible (USD/CNY)")
+    assert bs.backfill_ticker("TSM", db, 30, dry_run=True, today=date(2026, 1, 10)) == (1, "dry-run")
     assert bs.backfill_ticker("AAA", db, 30, dry_run=True, today=date(2026, 1, 10)) == (1, "dry-run")
     assert bs.backfill_ticker("AAA", db, 30, today=date(2026, 1, 10)) == (1, "ok")
 
     hist = {r["date"]: r for r in storage.read_history(db, "AAA")}
     assert (hist["2026-01-05"]["price"], hist["2026-01-05"]["ttm_pe"], hist["2026-01-05"]["street_pe"]) == (50.0, 12.0, 20.0)
     assert hist["2026-01-05"]["street_eps_q"] == "[1.0, 2.0, 3.0, 4.0]"
-    assert (hist["2026-01-06"]["street_eps"], hist["2026-01-06"]["street_pe"]) == (9.0, 5.0)
+    assert (hist["2026-01-06"]["street_eps"], hist["2026-01-06"]["street_pe"]) == (13.0, 4.0)

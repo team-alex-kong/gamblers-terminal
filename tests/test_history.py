@@ -40,6 +40,14 @@ def test_init_db_adds_street_columns(tmp_path: Path) -> None:
     assert got == {"T": (10.0, "[1.0, 2.0, 3.0, 4.0]", 2.0), "U": (None, None, None)}
 
 
+def test_same_day_snapshot_recomputes_street_pe_from_retained_eps() -> None:
+    db = _mkdb([{"date": "2026-01-02", "price": 20.0, "street_eps": 10.0, "street_pe": 2.0},
+                {"date": "2026-01-02", "price": 30.0}])
+    assert storage.read_history(db, "T")[0]["street_pe"] == 3.0
+    storage.append_snapshot(db, "T", {"date": "2026-01-02", "price": 30.0, "street_eps": -1.0})
+    assert storage.read_history(db, "T")[0]["street_pe"] is None
+
+
 def test_hide_nonpositive_pe_covers_street() -> None:
     row = _hide_nonpositive_pe({"ttm_pe": 9.0, "street_pe": -2.0})
     assert row == {"ttm_pe": 9.0, "street_pe": None}

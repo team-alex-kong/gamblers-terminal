@@ -114,9 +114,10 @@ def backfill_ticker(
         return 0, "no stored history in window"
     yt = yf.Ticker(ticker)
     info = yt.info
-    trade_ccy, fin_ccy = info.get("currency"), info.get("financialCurrency")
-    if not trade_ccy or trade_ccy != fin_ccy:
-        return 0, f"ineligible ({trade_ccy}/{fin_ccy})"
+    trade_ccy = info.get("currency")
+    eps_ccy = fetcher.earnings_currency(yt, info.get("financialCurrency"))
+    if not trade_ccy or trade_ccy != eps_ccy:
+        return 0, f"ineligible ({trade_ccy}/{eps_ccy})"
     quarters = _reported_quarters(yt)
     if len(quarters) < 4:
         return 0, "fewer than 4 reported quarters"

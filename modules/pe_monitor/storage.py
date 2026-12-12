@@ -162,6 +162,7 @@ def append_snapshot(db_path: str, ticker: str, snapshot: dict[str, Any]) -> None
     transient missing field (e.g. yfinance returning 0/None for KR volume,
     or a network glitch dropping forwardPE) won't wipe out a previously
     good value from backfill or an earlier snapshot the same day.
+    `street_pe` is then recomputed from the row's retained price and street_eps.
     """
     placeholders = ", ".join(["?"] * (1 + len(ROW_COLS)))
     update_clause = ", ".join(
@@ -176,6 +177,9 @@ def append_snapshot(db_path: str, ticker: str, snapshot: dict[str, Any]) -> None
         """, (ticker.upper(), snapshot["date"]) + tuple(
             snapshot.get(c) for c in ROW_COLS if c != "date"
         ))
+        conn.execute(
+            "UPDATE history SET street_pe = CASE WHEN price > 0 AND street_eps > 0 THEN price / street_eps END"
+            " WHERE ticker = ? AND date = ?", (ticker.upper(), snapshot["date"]))
 
 
 def merge_history(
