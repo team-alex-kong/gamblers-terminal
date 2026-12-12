@@ -1,4 +1,4 @@
-"""Data fetchers for P/E snapshots and historical backfill.
+"""Data fetchers for P/E snapshots, historical backfill and display price bars.
 
 Two backends:
 - `YfinanceFetcher`: works for everything Yahoo covers well (US, HK, TW, ADRs).
@@ -11,6 +11,7 @@ Two backends:
 `get_fetcher(ticker)` dispatches by suffix.
 """
 
+import json
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
@@ -21,6 +22,36 @@ import yfinance as yf
 class DataFetcher(Protocol):
     def fetch_pe(self, ticker: str) -> dict[str, Any]: ...
     def backfill_history(self, ticker: str, days: int) -> tuple[list[dict[str, Any]], str]: ...
+
+
+def fetch_daily_bars(ticker: str, start: str) -> pd.DataFrame:
+    """Split-adjusted (not dividend-adjusted) daily Close/Volume, tz-naive date index."""
+    df = yf.Ticker(ticker).history(start=start, interval="1d", auto_adjust=False)
+    df = df[df["Close"] > 0][["Close", "Volume"]]
+    if df.empty:
+        raise ValueError(f"no daily bars for {ticker}")
+    df.index = df.index.tz_localize(None).normalize()
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+def earnings_currency(yt: yf.Ticker, fallback: str | None) -> str | None:
+    """Currency of Yahoo's Analysis/Earnings EPS series, falling back to `fallback`."""
+    try:
+        ee = yt.earnings_estimate
+        if ee is not None and not ee.empty and "currency" in ee.columns and pd.notna(v := ee["currency"].iloc[0]) and v:
+            return str(v)
+    except Exception:  # noqa: S110
+        pass
+    return fallback
+
+
+def street_ttm_quarters(yt: yf.Ticker) -> list[float] | None:
+    """Last 4 quarterly 'Reported EPS' (street basis), oldest-first, or None."""
+    try:
+        eps = yt.get_earnings_dates(limit=8).dropna(subset=["Reported EPS"]).sort_index()["Reported EPS"]
+        return [float(x) for x in eps.iloc[-4:]] if len(eps) >= 4 else None
+    except Exception:
+        return None
 
 
 class YfinanceFetcher:
@@ -75,6 +106,11 @@ class YfinanceFetcher:
         # display layers show non-positive forward P/E as N/A.
         if fwd_pe is None and price and forward_eps:
             fwd_pe = price / forward_eps
+        # Reported EPS is in Yahoo's earnings currency; same-currency only.
+        eps_ccy = earnings_currency(yt, financial_currency)
+        street_qs = street_ttm_quarters(yt) if trade_ccy and trade_ccy == eps_ccy else None
+        street_eps = sum(street_qs) if street_qs is not None else None
+        street_pe = price / street_eps if price and street_eps and street_eps > 0 else None
 
         return {
             "date": date.today().isoformat(),
@@ -90,6 +126,9 @@ class YfinanceFetcher:
             "financial_currency": financial_currency,
             "forward_eps_native": forward_eps_native,
             "last_crawl_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "street_eps": street_eps,
+            "street_eps_q": json.dumps(street_qs) if street_qs is not None else None,
+            "street_pe": street_pe,
         }
 
     def backfill_history(self, ticker: str, days: int) -> tuple[list[dict[str, Any]], str]:
@@ -222,17 +261,12 @@ class KrxFetcher:
         snap = self._base.fetch_pe(ticker)
 
         if snap.get("trailing_eps") is None:
-            try:
-                ed = yf.Ticker(ticker).get_earnings_dates(limit=8)
-                if ed is not None and not ed.empty:
-                    ed = ed.dropna(subset=["Reported EPS"]).sort_index()
-                    if len(ed) >= 4:
-                        ttm_eps = float(ed["Reported EPS"].iloc[-4:].sum())
-                        snap["trailing_eps"] = ttm_eps
-                        if snap.get("price") and ttm_eps > 0:
-                            snap["ttm_pe"] = snap["price"] / ttm_eps
-            except Exception:  # noqa: S110
-                pass
+            if (ttm_eps := snap.get("street_eps")) is None and (qs := street_ttm_quarters(yf.Ticker(ticker))):
+                ttm_eps = sum(qs)
+            if ttm_eps is not None:
+                snap["trailing_eps"] = ttm_eps
+                if snap.get("price") and ttm_eps > 0:
+                    snap["ttm_pe"] = snap["price"] / ttm_eps
 
         if snap.get("forward_eps") is None and snap.get("forward_pe") and snap.get("price"):
             fp = snap["forward_pe"]

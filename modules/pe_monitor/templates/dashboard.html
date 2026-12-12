@@ -132,14 +132,14 @@ canvas{width:100%!important;height:100%!important}
 .col-menu input{cursor:pointer;margin:0}
 .col-menu label.locked{opacity:.55;cursor:not-allowed}
 .prov-pop{
-  position:fixed;z-index:40;max-width:min(420px,calc(100vw - 24px));
+  position:fixed;z-index:40;max-width:min(480px,calc(100vw - 24px));
   background:var(--surface);border:1px solid var(--accent);border-radius:var(--radius);
   box-shadow:var(--shadow);padding:.6rem .8rem;font-size:.82rem;
 }
 .prov-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.35rem}
 .prov-title{color:var(--accent);font-weight:700;font-size:.76rem}
 .prov-close{background:none;border:0;color:var(--muted);cursor:pointer;font-size:1rem;line-height:1;padding:0}
-.prov-formula{font-variant-numeric:tabular-nums;white-space:nowrap}
+.prov-formula{font-variant-numeric:tabular-nums}
 .prov-meta{margin-top:.3rem;color:var(--muted);font-size:.76rem}
 .prov-meta:empty{display:none}
 .prov-pop a{color:var(--accent);text-decoration:none}
@@ -371,6 +371,7 @@ function saveHidden() { localStorage.setItem("pe-hidden-series", JSON.stringify(
 // the line datasets; clicking a chip toggles that series across all charts.
 const PE_SERIES = [
   {label: "TTM P/E", color: "#ff9e1b"},
+  {label: "Street P/E", color: "#c084fc"},
   {label: "Forward P/E", color: "#ff5252"},
   {label: "Forward P/E (IBES)", color: "#2ecc71"},
 ];
@@ -503,6 +504,10 @@ const COLUMN_DEFS = [
     cellRenderer: p => linkCell(fmtPrice(p.data.price, p.data.currency), Y.quote(p.data.ticker))},
   {field: "ttm_pe", headerName: "TTM P/E", type: "numericColumn", flex: 1,
     cellRenderer: p => peCell(p.value, "ttm_pe", "trailing_eps", p.data, Y.stats(p.data.ticker))},
+  {field: "street_pe", headerName: "Street P/E", type: "numericColumn", cellDataType: "number", flex: 1,
+    headerTooltip: "Price ÷ sum of last 4 quarters' street (company/analyst-adjusted) EPS from Yahoo earnings history. Same-currency reporters only.",
+    cellRenderer: p => p.data.street_eps == null ? "—"
+      : peCell(p.value, "street_pe", "street_eps", p.data, Y.analysis(p.data.ticker))},
   {field: "forward_pe", headerName: "Fwd P/E", type: "numericColumn", flex: 1,
     cellRenderer: p => peCell(p.value, "forward_pe", "forward_eps", p.data, Y.stats(p.data.ticker)), sort: "asc"},
   {field: "last_crawl_at", headerName: "Last successful crawl", flex: 1.4,
@@ -716,9 +721,10 @@ function renderChart(ticker, xMin, xMax) {
     return;
   }
   const last = rows[rows.length - 1];
+  const streetHdr = last.street_eps != null ? ` · Street ${fmt(last.street_pe)}` : "";
   latestEl.textContent =
     `${last.name || ""} · ${fmtPrice(last.price, last.currency)} · ` +
-    `TTM ${fmt(last.ttm_pe)} · Fwd ${fmt(last.forward_pe)} · ` +
+    `TTM ${fmt(last.ttm_pe)}${streetHdr} · Fwd ${fmt(last.forward_pe)} · ` +
     `Vol ${fmtVolume(last.volume)} · ${last.date}`;
 
   priceContainer.innerHTML = `<canvas id="chart-price-${ticker}"></canvas>`;
@@ -759,9 +765,10 @@ function renderChart(ticker, xMin, xMax) {
   };
   const tint = (runs, c) => runs.map(b => ({...b, color: c}));
   const lossBandList = [
-    ...tint(lossOf("trailing_eps", "ttm_pe", false), "rgba(255,158,27,0.13)"),  // TTM loss
-    ...tint(lossRuns(r => r.forward_pe_loss), "rgba(255,82,82,0.13)"),           // fwd loss
-    ...tint(lossRuns(r => r.forward_pe_ibes_loss), "rgba(46,204,113,0.13)"),     // IBES loss
+    ...tint(lossOf("trailing_eps", "ttm_pe", false), "rgba(255,158,27,0.13)"),          // TTM loss
+    ...tint(lossRuns(r => r.street_eps != null && r.street_pe == null), "rgba(192,132,252,0.13)"), // street loss
+    ...tint(lossRuns(r => r.forward_pe_loss), "rgba(255,82,82,0.13)"),                   // fwd loss
+    ...tint(lossRuns(r => r.forward_pe_ibes_loss), "rgba(46,204,113,0.13)"),             // IBES loss
   ];
 
   const pinWidth = axis => { axis.width = Y_AXIS_WIDTH; };
@@ -808,6 +815,7 @@ function renderChart(ticker, xMin, xMax) {
     data: {
       datasets: [
         {label: "TTM P/E", data: pts("ttm_pe"), borderColor: "#ff9e1b", backgroundColor: "#ff9e1b", hidden: hiddenSeries.has("TTM P/E"), ...lineStyle},
+        {label: "Street P/E", data: pts("street_pe"), borderColor: "#c084fc", backgroundColor: "#c084fc", hidden: hiddenSeries.has("Street P/E"), ...lineStyle},
         {label: "Forward P/E", data: pts("forward_pe"), borderColor: "#ff5252", backgroundColor: "#ff5252", hidden: hiddenSeries.has("Forward P/E"), ...lineStyle,
          pointRadius: flagRadius("forward_pe_interpolated", 1.5), pointHoverRadius: flagRadius("forward_pe_interpolated", 4)},
         {label: "Forward P/E (IBES)", data: pts("forward_pe_ibes"), borderColor: "#2ecc71", backgroundColor: "#2ecc71", hidden: hiddenSeries.has("Forward P/E (IBES)"), ...lineStyle,
@@ -936,6 +944,23 @@ function initPanelSplitter() {
 }
 
 function initPeFormulaPopover() {
+  const PROV = {
+    ttm_pe:     {label: "TTM",    eps: "trailing_eps", epsUrl: Y.stats,    peUrl: Y.stats, meta: () => ""},
+    forward_pe: {label: "Fwd",    eps: "forward_eps",  epsUrl: Y.analysis, peUrl: Y.stats, native: true,
+                 meta: r => `AnalystCount: ${linkCell(fmtInt(r.analyst_count), Y.analysis(r.ticker))}`},
+    street_pe:  {label: "Street", eps: "street_eps",   epsUrl: Y.analysis, peUrl: null,    quarters: "street_eps_q",
+                 meta: r => `Last 4Q ${linkCell("Normalized EPS Actual", Y.analysis(r.ticker))} (street basis)`},
+  };
+  const fmtQuarters = raw => {
+    try {
+      const qs = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!Array.isArray(qs) || !qs.length || !qs.every(v => v != null && Number.isFinite(Number(v)))) return null;
+      return "(" + qs.map((v, i) => {
+        const n = Number(v) || 0;
+        return i ? (n < 0 ? `- ${fmt(-n)}` : `+ ${fmt(n)}`) : fmt(n);
+      }).join(" ") + ")";
+    } catch { return null; }
+  };
   const pop = document.getElementById("prov-popover");
   let openedAt = 0;
   const close = () => { pop.hidden = true; };
@@ -946,19 +971,20 @@ function initPeFormulaPopover() {
     e.preventDefault();
     const row = gridApi?.getRowNode(a.dataset.ticker)?.data;
     if (!row) return;
-    const isFwd = a.dataset.field === "forward_pe";
-    const eps = isFwd ? row.forward_eps : row.trailing_eps;
+    const p = PROV[a.dataset.field];
+    const eps = row[p.eps];
     const pe = row[a.dataset.field];
     const calc = eps ? row.price / eps : null;
-    const peLink = linkCell(fmt(pe), Y.stats(row.ticker));
+    const peLink = p.peUrl ? linkCell(fmt(pe), p.peUrl(row.ticker)) : fmt(pe);
     const mismatch = pe != null && (calc == null || Math.abs(calc - pe) / pe > 0.02);
     const rhs = mismatch ? `= ${fmt(calc)} <span class="crawl-warn">(shown ${peLink} ⚠)</span>` : `= ${peLink}`;
-    const native = isFwd && row.forward_eps_native != null
+    const native = p.native && row.forward_eps_native != null
       ? ` <span class="ccy-native">(${fmtPrice(row.forward_eps_native, row.financial_currency)})</span>` : "";
-    pop.querySelector(".prov-title").textContent = `${row.ticker} · ${isFwd ? "Fwd" : "TTM"} P/E`;
+    const denom = (p.quarters && fmtQuarters(row[p.quarters])) || fmt(eps);
+    pop.querySelector(".prov-title").textContent = `${row.ticker} · ${p.label} P/E`;
     pop.querySelector(".prov-formula").innerHTML = `${linkCell(fmt(row.price), Y.quote(row.ticker))} / ` +
-      `${linkCell(fmt(eps) + native, isFwd ? Y.analysis(row.ticker) : Y.stats(row.ticker))} ${rhs}`;
-    pop.querySelector(".prov-meta").innerHTML = isFwd ? `AnalystCount: ${linkCell(fmtInt(row.analyst_count), Y.analysis(row.ticker))}` : "";
+      `${linkCell(denom + native, p.epsUrl(row.ticker))} ${rhs}`;
+    pop.querySelector(".prov-meta").innerHTML = p.meta(row);
     openedAt = Date.now();
     pop.hidden = false;
     const r = a.getBoundingClientRect();

@@ -1,6 +1,8 @@
 import os
+import sqlite3
 import tempfile
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,6 +11,7 @@ from modules.pe_monitor import storage
 from modules.pe_monitor.views import (
     _collapse_bucket,
     _downsample,
+    _hide_nonpositive_pe,
     _history_rows,
     _interpolate_series,
     _pick_bucket,
@@ -22,6 +25,32 @@ def _mkdb(rows: list[dict[str, Any]]) -> str:
     for r in rows:
         storage.append_snapshot(path, "T", r)
     return path
+
+
+def test_init_db_adds_street_columns(tmp_path: Path) -> None:
+    db = str(tmp_path / "pe.db")
+    storage.init_db(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE history DROP COLUMN street_eps")
+        conn.execute("ALTER TABLE history DROP COLUMN street_eps_q")
+        conn.execute("ALTER TABLE history DROP COLUMN street_pe")
+    storage.init_db(db)
+    storage.append_snapshot(db, "T", {"date": "2026-01-02", "price": 20.0, "street_eps": 10.0, "street_eps_q": "[1.0, 2.0, 3.0, 4.0]", "street_pe": 2.0})
+    got = {r["ticker"]: (r["street_eps"], r["street_eps_q"], r["street_pe"]) for r in storage.latest_per_ticker(db, ["T", "U"])}
+    assert got == {"T": (10.0, "[1.0, 2.0, 3.0, 4.0]", 2.0), "U": (None, None, None)}
+
+
+def test_same_day_snapshot_recomputes_street_pe_from_retained_eps() -> None:
+    db = _mkdb([{"date": "2026-01-02", "price": 20.0, "street_eps": 10.0, "street_pe": 2.0},
+                {"date": "2026-01-02", "price": 30.0}])
+    assert storage.read_history(db, "T")[0]["street_pe"] == 3.0
+    storage.append_snapshot(db, "T", {"date": "2026-01-02", "price": 30.0, "street_eps": -1.0})
+    assert storage.read_history(db, "T")[0]["street_pe"] is None
+
+
+def test_hide_nonpositive_pe_covers_street() -> None:
+    row = _hide_nonpositive_pe({"ttm_pe": 9.0, "street_pe": -2.0})
+    assert row == {"ttm_pe": 9.0, "street_pe": None}
 
 
 def test_history_fills_window_start_gap() -> None:
@@ -112,15 +141,16 @@ def test_collapse_bucket_preserves_loss_over_recovered_last_row() -> None:
     bucket: list[dict[str, Any]] = [
         {"date": "2024-01-01", "forward_pe": None, "forward_pe_loss": True,
          "forward_pe_ibes": None, "forward_pe_ibes_loss": True,
-         "ttm_pe": None, "trailing_eps": -1.0, "volume": 10},
+         "ttm_pe": None, "trailing_eps": -1.0, "street_pe": None, "street_eps": -1.0, "volume": 10},
         {"date": "2024-01-15", "forward_pe": 12.0, "forward_pe_loss": False,
          "forward_pe_ibes": 11.0, "forward_pe_ibes_loss": False,
-         "ttm_pe": 8.0, "trailing_eps": 3.0, "volume": 20},
+         "ttm_pe": 8.0, "trailing_eps": 3.0, "street_pe": 7.0, "street_eps": 4.0, "volume": 20},
     ]
     out = _collapse_bucket(bucket)
     assert out["forward_pe"] is None and out["forward_pe_loss"] is True
     assert out["forward_pe_ibes"] is None and out["forward_pe_ibes_loss"] is True
     assert out["ttm_pe"] is None          # TTM loss preserved despite recovered last row
+    assert out["street_pe"] is None       # Street loss preserved despite recovered last row
     assert out["volume"] == 30            # volume still sums
 
 
@@ -141,15 +171,15 @@ def test_collapse_bucket_open_keeps_recovered_last_value() -> None:
     bucket: list[dict[str, Any]] = [
         {"date": "2024-01-01", "forward_pe": None, "forward_pe_loss": True,
          "forward_pe_ibes": None, "forward_pe_ibes_loss": True,
-         "ttm_pe": None, "trailing_eps": -1.0, "volume": 10},
+         "ttm_pe": None, "trailing_eps": -1.0, "street_pe": None, "street_eps": -1.0, "volume": 10},
         {"date": "2024-01-15", "forward_pe": 12.0, "forward_pe_loss": False,
          "forward_pe_ibes": 11.0, "forward_pe_ibes_loss": False,
-         "ttm_pe": 8.0, "trailing_eps": 3.0, "volume": 20},
+         "ttm_pe": 8.0, "trailing_eps": 3.0, "street_pe": 7.0, "street_eps": 4.0, "volume": 20},
     ]
     out = _collapse_bucket(bucket, is_open=True)
     assert out["forward_pe"] == 12.0 and not out["forward_pe_loss"]
     assert out["forward_pe_ibes"] == 11.0 and not out["forward_pe_ibes_loss"]
-    assert out["ttm_pe"] == 8.0
+    assert out["ttm_pe"] == 8.0 and out["street_pe"] == 7.0
     assert out["volume"] == 30            # volume still sums
 
 

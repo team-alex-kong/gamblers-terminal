@@ -13,6 +13,7 @@ import core.module as mod
 import modules.cot.cache as cot_cache
 import modules.crypto_tracker.cache as crypto_cache
 import modules.margin_debt.cache as margin_cache
+import modules.pe_monitor.display_px as pe_px
 import modules.pe_monitor.scheduler as pe_sched
 from modules.pe_monitor import storage
 
@@ -29,6 +30,7 @@ def _capture(store: list[T], fn: Callable[..., T]) -> Callable[..., T]:
 
 def test_lifespan_starts_and_stops_schedulers(make_app: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pe_sched, "snapshot_all", lambda *a, **k: None)
+    monkeypatch.setattr(pe_px, "refresh", lambda *a, **k: None)
     monkeypatch.setattr(crypto_cache, "refresh", lambda: {})
     monkeypatch.setattr(margin_cache, "refresh", lambda: {})
     monkeypatch.setattr(cot_cache, "refresh", lambda: {})

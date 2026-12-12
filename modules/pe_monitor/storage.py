@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS history (
     forward_eps_native REAL,
     forward_pe_ibes    REAL,
     last_crawl_at      TEXT,
+    street_eps         REAL,
+    street_eps_q       TEXT,
+    street_pe          REAL,
     PRIMARY KEY (ticker, date)
 );
 """
@@ -30,7 +33,7 @@ ROW_COLS = (
     "date", "name", "currency", "price", "volume",
     "trailing_eps", "forward_eps", "ttm_pe", "forward_pe",
     "analyst_count", "financial_currency", "forward_eps_native",
-    "forward_pe_ibes", "last_crawl_at",
+    "forward_pe_ibes", "last_crawl_at", "street_eps", "street_eps_q", "street_pe",
 )
 
 _MIGRATIONS = (
@@ -40,6 +43,9 @@ _MIGRATIONS = (
     ("volume",             "ALTER TABLE history ADD COLUMN volume INTEGER"),
     ("forward_pe_ibes",    "ALTER TABLE history ADD COLUMN forward_pe_ibes REAL"),
     ("last_crawl_at",      "ALTER TABLE history ADD COLUMN last_crawl_at TEXT"),
+    ("street_eps",         "ALTER TABLE history ADD COLUMN street_eps REAL"),
+    ("street_eps_q",       "ALTER TABLE history ADD COLUMN street_eps_q TEXT"),
+    ("street_pe",          "ALTER TABLE history ADD COLUMN street_pe REAL"),
 )
 
 
@@ -144,14 +150,7 @@ def latest_per_ticker(db_path: str, tickers: list[str]) -> list[dict[str, Any]]:
         if t in by_ticker:
             result.append(by_ticker[t])
         else:
-            result.append({
-                "ticker": t, "date": None, "name": "", "currency": None,
-                "price": None, "volume": None,
-                "trailing_eps": None, "forward_eps": None,
-                "ttm_pe": None, "forward_pe": None, "analyst_count": None,
-                "financial_currency": None, "forward_eps_native": None,
-                "forward_pe_ibes": None, "last_crawl_at": None,
-            })
+            result.append({"ticker": t, **dict.fromkeys(ROW_COLS), "name": ""})
     return result
 
 
@@ -163,6 +162,7 @@ def append_snapshot(db_path: str, ticker: str, snapshot: dict[str, Any]) -> None
     transient missing field (e.g. yfinance returning 0/None for KR volume,
     or a network glitch dropping forwardPE) won't wipe out a previously
     good value from backfill or an earlier snapshot the same day.
+    `street_pe` is then recomputed from the row's retained price and street_eps.
     """
     placeholders = ", ".join(["?"] * (1 + len(ROW_COLS)))
     update_clause = ", ".join(
@@ -177,6 +177,9 @@ def append_snapshot(db_path: str, ticker: str, snapshot: dict[str, Any]) -> None
         """, (ticker.upper(), snapshot["date"]) + tuple(
             snapshot.get(c) for c in ROW_COLS if c != "date"
         ))
+        conn.execute(
+            "UPDATE history SET street_pe = CASE WHEN price > 0 AND street_eps > 0 THEN price / street_eps END"
+            " WHERE ticker = ? AND date = ?", (ticker.upper(), snapshot["date"]))
 
 
 def merge_history(

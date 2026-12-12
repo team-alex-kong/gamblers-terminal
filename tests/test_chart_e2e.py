@@ -48,7 +48,8 @@ def _seed(db: str) -> None:
             "ttm_pe": None if loss else price / 3.0,
             "forward_eps": 8.0, "forward_pe": price / 8.0, "analyst_count": 5,
             "financial_currency": "USD", "forward_eps_native": None,
-            "forward_pe_ibes": price / 8.0, "last_crawl_at": None})
+            "forward_pe_ibes": price / 8.0, "last_crawl_at": None,
+            "street_eps": 5.0, "street_eps_q": "[1.0, 1.2, 1.3, 1.5]", "street_pe": price / 5.0})
         storage.append_snapshot(db, "BBB", {
             "date": d, "name": "Beta Co", "currency": "USD", "price": price,
             "volume": 2_000_000 + i * 1000,
@@ -120,7 +121,8 @@ def test_chart_aligns_and_shades_losses(live_server: str) -> None:
             o[t] = {price: [Math.round(px.left), Math.round(px.right)],
                     pe: [Math.round(x.left), Math.round(x.right)],
                     vol: [Math.round(vx.left), Math.round(vx.right)],
-                    bands: inst.pe.options.plugins.lossBands.bands.length};
+                    bands: inst.pe.options.plugins.lossBands.bands.length,
+                    series: inst.pe.data.datasets.map(d => d.label)};
           }
           return o;
         }""")
@@ -159,19 +161,28 @@ def test_chart_aligns_and_shades_losses(live_server: str) -> None:
         page.locator("a.pe-pop-link[data-ticker='AAA'][data-field='ttm_pe']").click()
         pop["ttm_meta_visible"] = page.locator("#prov-popover .prov-meta").is_visible()
         page.keyboard.press("Escape")
+        page.locator("a.pe-pop-link[data-ticker='AAA'][data-field='street_pe']").click()
+        pop["street"] = [page.locator(f"#prov-popover .prov-{k}").inner_text() for k in ("title", "formula", "meta")]
+        pop["street_hrefs"] = page.locator("#prov-popover a").evaluate_all("els => els.map(e => e.href)")
+        page.keyboard.press("Escape")
         pop["fmt_k"] = page.evaluate("fmt(535980.25)")
         pop["cols"] = page.evaluate("COLUMN_DEFS.map(c => c.field)")
         page.evaluate("""() => gridApi.setGridOption('rowData', [
-            {ticker:'LOSS', name:'Loss Co', currency:'USD', financial_currency:'USD', price:38.92, forward_eps:-1.78, forward_pe:null},
+            {ticker:'LOSS', name:'Loss Co', currency:'USD', financial_currency:'USD', price:38.92, forward_eps:-1.78, forward_pe:null, street_eps:-2.0, street_eps_q:'[1.0, -2.0, -0.5, -0.5]', street_pe:null},
             {ticker:'HKCO', name:'HK Co', currency:'HKD', financial_currency:'CNY', price:337.4, forward_eps:33.62, forward_eps_native:28.75, forward_pe:10.04},
             {ticker:'ZERO', name:'Zero Co', currency:'USD', financial_currency:'USD', price:50.0, forward_eps:0, forward_pe:12.5},
         ])""")
         page.locator("a.pe-pop-link[data-ticker='LOSS'][data-field='forward_pe']").click()
         pop["loss_formula"] = page.locator("#prov-popover .prov-formula").inner_text()
         page.keyboard.press("Escape")
+        page.locator("a.pe-pop-link[data-ticker='LOSS'][data-field='street_pe']").click()
+        pop["street_loss_formula"] = page.locator("#prov-popover .prov-formula").inner_text()
+        page.keyboard.press("Escape")
         page.locator("a.pe-pop-link[data-ticker='HKCO'][data-field='forward_pe']").click()
         pop["hk_formula"] = page.locator("#prov-popover .prov-formula").inner_text()
         page.keyboard.press("Escape")
+        pop["street_cells"] = page.evaluate("['LOSS', 'HKCO'].map(t => document.querySelector("
+                                            "`.ag-row[row-id='${t}'] .ag-cell[col-id='street_pe']`).innerText)")
         page.locator("a.pe-pop-link[data-ticker='ZERO'][data-field='forward_pe']").click()
         pop["zero_formula"] = page.locator("#prov-popover .prov-formula").inner_text()
     finally:
@@ -183,6 +194,7 @@ def test_chart_aligns_and_shades_losses(live_server: str) -> None:
     for t in ("AAA", "BBB"):
         assert diag[t]["pe"] == diag[t]["vol"], f"{t}: volume x-axis misaligned with lines"
         assert diag[t]["price"] == diag[t]["pe"], f"{t}: price x-axis misaligned with lines"
+        assert diag[t]["series"] == ["TTM P/E", "Street P/E", "Forward P/E", "Forward P/E (IBES)"]
     # loss shading: present for the loss-maker, absent for the clean name
     assert diag["AAA"]["bands"] >= 1, "loss-making ticker should be shaded"
     assert diag["BBB"]["bands"] == 0, "always-profitable ticker should have no shading"
@@ -207,9 +219,14 @@ def test_chart_aligns_and_shades_losses(live_server: str) -> None:
         ],
         "closed": True,
         "ttm_meta_visible": False,
+        "street": ["AAA · Street P/E", "144.50 / (1.00 + 1.20 + 1.30 + 1.50) = 28.90", "Last 4Q Normalized EPS Actual (street basis)"],
+        "street_hrefs": ["https://finance.yahoo.com/quote/AAA/", "https://finance.yahoo.com/quote/AAA/analysis/",
+                         "https://finance.yahoo.com/quote/AAA/analysis/"],
+        "street_cells": ["N/A", "—"],
         "fmt_k": "535,980.25",
-        "cols": ["ticker", "name", "price", "ttm_pe", "forward_pe", "last_crawl_at"],
+        "cols": ["ticker", "name", "price", "ttm_pe", "street_pe", "forward_pe", "last_crawl_at"],
         "loss_formula": "38.92 / -1.78 = N/A",
+        "street_loss_formula": "38.92 / (1.00 - 2.00 - 0.50 - 0.50) = N/A",
         "hk_formula": "337.40 / 33.62 (¥28.75) = 10.04",
         "zero_formula": "50.00 / 0.00 = N/A (shown 12.50 ⚠)",
     }, pop
