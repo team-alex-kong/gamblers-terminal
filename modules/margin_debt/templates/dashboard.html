@@ -5,6 +5,7 @@
 <script src="/static/chart.umd.js"></script>
 <style>
 .term { max-width: 1040px; }
+.btn-sep { width: 1px; align-self: stretch; background: var(--border-strong); margin: 2px 4px; }
 td:nth-child(n+2), th:nth-child(n+2) { text-align: right; }
 </style>
 {% endblock %}
@@ -27,6 +28,7 @@ td:nth-child(n+2), th:nth-child(n+2) { text-align: right; }
         <div class="btn-group">
           <button type="button" id="scale-toggle" class="active" aria-pressed="true" title="Toggle logarithmic / linear scale">Log</button>
           <button type="button" id="yoy-z-toggle" aria-pressed="false" title="Toggle YoY chart between raw % and in-window z-score (σ)">YoY Z</button>
+          <span class="btn-sep" aria-hidden="true"></span>
           <button type="button" id="range-5y">5Y</button>
           <button type="button" id="range-10y">10Y</button>
           <button type="button" id="range-20y">20Y</button>
