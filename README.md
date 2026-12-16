@@ -7,7 +7,7 @@ One FastAPI app: a landing page mounting each tool as a self-contained **module*
 |---|---|---|
 | P/E Monitor | `/pe-monitor` | Forward & TTM P/E watchlist. |
 | Pyramiding Calculator | `/averaging-calc` | Shares to add to move a position's P/L% to a target. |
-| Margin Debt | `/margin-debt` | FINRA monthly margin debt and leverage regimes vs. S&P 500, Nasdaq-100, and Baa–10Y spreads. |
+| Margin Debt | `/margin-debt` | FINRA monthly margin debt vs. S&P 500, Nasdaq-100, and Baa–10Y spreads. |
 | CFTC COT | `/cot` | Weekly CFTC TFF Leveraged Funds & Asset Manager positioning in E-mini S&P 500 and Nasdaq-100. |
 | Crypto Tracker | `/crypto-tracker` | Multi-asset crypto portfolio TWR / MWR / CAGR from on-chain flows. |
 

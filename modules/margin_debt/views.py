@@ -5,7 +5,7 @@ from fastapi.responses import HTMLResponse
 
 from core.module import make_templates
 
-from . import cache, config
+from . import cache
 
 SLUG = "margin-debt"
 
@@ -15,9 +15,7 @@ templates = make_templates(__file__)
 
 @router.get("/", include_in_schema=False)
 def dashboard(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(
-        request, "dashboard.html", {"api_base": f"/{SLUG}/api", "hot_yoy": config.HOT_YOY, **cache.get()}
-    )
+    return templates.TemplateResponse(request, "dashboard.html", {"api_base": f"/{SLUG}/api", **cache.get()})
 
 
 @router.get("/api/data", response_model=None)
