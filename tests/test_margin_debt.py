@@ -33,10 +33,6 @@ def _valid_rows(n: int = core.MIN_ROWS) -> list[tuple[object, ...]]:
     return [(m, 100.0 + i, 40.0, None if i == 0 else 10.0) for i, m in enumerate(_months(n))]
 
 
-def _derive(debits: list[float]) -> list[core.Month]:
-    return core.derive([(m, d, 50.0) for m, d in zip(_months(len(debits)), debits, strict=True)], {}, {}, {})
-
-
 def test_parse_finra_sorts_and_sums_credits() -> None:
     rows = list(reversed(_valid_rows()))
     parsed = core.parse_finra(_xlsx(rows))
@@ -96,48 +92,19 @@ def test_derive_metrics_and_missing_spx() -> None:
     baa = {months[13]: 1.46}
     ndx = {months[1]: 1000.0, months[13]: 1400.0}
     out = core.derive(finra, spx, baa, ndx)
-    assert all(r["debit_yoy"] is None and r["regime"] is None for r in out[:12])
+    assert all(r["debit_yoy"] is None for r in out[:12])
     assert out[0]["spx"] is None and out[0]["ndx"] is None and out[0]["debit_per_spx"] is None and out[0]["baa_spread"] is None
     assert out[1]["debit_per_spx"] == pytest.approx(100.0)
     assert out[12]["net_credit"] == pytest.approx(-60.0)
     assert out[12]["debit_yoy"] == pytest.approx(0.20)
     assert out[12]["spx_yoy"] is None and out[12]["ndx_yoy"] is None
     assert out[12]["debit_per_spx_yoy"] is None and out[12]["debit_per_ndx_yoy"] is None
-    assert out[12]["regime"] == "Expanding"
     assert out[13]["spx_yoy"] == pytest.approx(0.25)
     assert out[13]["ndx"] == pytest.approx(1400.0) and out[13]["ndx_yoy"] == pytest.approx(0.40)
     assert out[13]["debit_per_spx_yoy"] == pytest.approx((1 + 0.20) / (1 + 0.25) - 1)
     assert out[13]["debit_per_ndx_yoy"] == pytest.approx((1 + 0.20) / (1 + 0.40) - 1)
     assert out[13]["debit_per_spx"] == pytest.approx(100.0 * (120.0 / 250.0) / (100.0 / 200.0))
     assert out[13]["baa_spread"] == pytest.approx(1.46)
-
-
-def test_derive_hot_base_effect_and_rollover() -> None:
-    out = _derive([100.0] * 12 + [150.0, 130.0] + [80.0] * 12 + [120.0, 100.0])
-    assert out[12]["hot"] is True and out[12]["regime"] == "Hot"
-    assert out[13]["regime"] == "Rollover"
-    assert out[25]["regime"] == "Contracting"
-    assert out[26]["debit_yoy"] == pytest.approx(0.50)
-    assert out[26]["hot"] is False and out[26]["regime"] == "Expanding"
-    assert out[27]["regime"] == "Expanding"
-
-
-@pytest.mark.parametrize(
-    "debits, rollover",
-    [
-        pytest.param([100.0] * 12 + [150.0] + [140.0] * 11 + [120.0], True, id="hot-12-back"),
-        pytest.param([100.0] * 12 + [150.0] + [140.0] * 12 + [120.0], False, id="hot-13-back"),
-        pytest.param([100.0] * 12 + [150.0] + [130.0] * 10 + [134.0], True, id="high-11-back"),
-        pytest.param([100.0] * 12 + [150.0] + [130.0] * 11 + [134.0], False, id="high-12-back"),
-    ],
-)
-def test_derive_rollover_window_edges(debits: list[float], rollover: bool) -> None:
-    assert (_derive(debits)[-1]["regime"] == "Rollover") is rollover
-
-
-@pytest.mark.parametrize("k, rollover_at", [(10, 135.0), (11, 117.0), (12, None)])
-def test_summary_rollover_at_window_edges(k: int, rollover_at: float | None) -> None:
-    assert core.summary(_derive([100.0] * 12 + [150.0] + [130.0] * k))["rollover_at"] == rollover_at
 
 
 @pytest.fixture
@@ -192,10 +159,9 @@ def test_dashboard_and_api_data(
     restore_state: None,
 ) -> None:
     c = TestClient(make_app())
-    monkeypatch.setattr(config, "HOT_YOY", 0.5)
     empty = c.get("/margin-debt/")
     assert empty.status_code == 200 and "No data yet. Click Refresh." in empty.text
-    assert "const HOT = 50.0;" in empty.text and 'id="range-start"' not in empty.text
+    assert 'id="range-start"' not in empty.text
 
     _stub_fetches(monkeypatch)
     r = c.post("/margin-debt/api/refresh")
@@ -205,18 +171,13 @@ def test_dashboard_and_api_data(
     assert page.status_code == 200 and _months(core.MIN_ROWS)[-1] in page.text
     assert 'id="range-start"' in page.text and 'id="range-end"' in page.text and 'id="rows-body"' in page.text
     assert 'id="spread-chart"' in page.text and 'id="scale-toggle"' in page.text and "kpi-grid" not in page.text
+    assert 'id="yoy-z-toggle"' in page.text and 'id="yoy-z-note"' in page.text
     assert "<th>Nasdaq-100</th>" in page.text and "<th>Debit/NDX YoY</th>" in page.text
-    assert "ROLLOVER ARMED" not in page.text
-
-    cache._cache._state.update(rollover_at=1351900.0, latest={**cache._cache._state["latest"], "debit": 1448400.0})  # type: ignore[dict-item]
-    armed_page = c.get("/margin-debt/")
-    assert "ROLLOVER ARMED: next print &le; $1,351.9bn (−6.7%)" in armed_page.text
-
-    cache._cache._state.update(latest={**cache._cache._state["latest"], "debit": 1300000.0, "regime": "Rollover"})  # type: ignore[dict-item]
-    assert "ROLLOVER: next print &le; $1,351.9bn (+4.0%)" in c.get("/margin-debt/").text
+    assert "ROLLOVER" not in page.text and "% Hot" not in page.text and "<th>Regime</th>" not in page.text
 
     api = c.get("/margin-debt/api/data")
     assert api.status_code == 200
     body = json.loads(api.text, parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
     assert len(body["rows"]) == core.MIN_ROWS and body["as_of"] == _months(core.MIN_ROWS)[-1]
+    assert "rollover_at" not in body and "hot" not in body["rows"][0] and "regime" not in body["rows"][0]
     assert body["rows"][0]["ndx"] == pytest.approx(3500.0)

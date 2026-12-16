@@ -5,14 +5,15 @@
 <script src="/static/chart.umd.js"></script>
 <style>
 .term { max-width: 1040px; }
-td:nth-child(n+2):nth-child(-n+12), th:nth-child(n+2):nth-child(-n+12) { text-align: right; }
+.btn-sep { width: 1px; align-self: stretch; background: var(--border-strong); margin: 2px 4px; }
+td:nth-child(n+2), th:nth-child(n+2) { text-align: right; }
 </style>
 {% endblock %}
 {% block content %}
   <div class="term-subbar">FINRA Customer Margin Balances vs. S&amp;P 500 &amp; Nasdaq-100</div>
 
   <div class="page-bar">
-    <p class="ts">{% if computed_at %}Updated: <span id="ts" data-ts="{{ computed_at }}">{{ computed_at }}</span>{% if as_of %} · FINRA as of {{ as_of }}{% endif %}{% if rollover_at is not none and latest %} · <b class="amber">ROLLOVER{{ '' if latest.regime == 'Rollover' else ' ARMED' }}: next print &le; ${{ "{:,.1f}".format(rollover_at / 1000) }}bn ({{ "{:+.1%}".format(rollover_at / latest.debit - 1).replace("-", "−") }})</b>{% endif %}{% else %}No data yet. Click Refresh.{% endif %}</p>
+    <p class="ts">{% if computed_at %}Updated: <span id="ts" data-ts="{{ computed_at }}">{{ computed_at }}</span>{% if as_of %} · FINRA as of {{ as_of }}{% endif %}{% else %}No data yet. Click Refresh.{% endif %}</p>
     <div class="page-actions"><button id="refresh-btn">Refresh</button></div>
   </div>
   {% if stale or last_error %}
@@ -23,9 +24,11 @@ td:nth-child(n+2):nth-child(-n+12), th:nth-child(n+2):nth-child(-n+12) { text-al
   <div class="chart-stack">
     <div class="range-bar">
       <div class="range-head">
-        <span id="range-label"></span>
+        <span><span id="range-label"></span><span id="yoy-z-note" hidden> · YoY: in-window σ</span></span>
         <div class="btn-group">
           <button type="button" id="scale-toggle" class="active" aria-pressed="true" title="Toggle logarithmic / linear scale">Log</button>
+          <button type="button" id="yoy-z-toggle" aria-pressed="false" title="Toggle YoY chart between raw % and in-window z-score (σ)">YoY Z</button>
+          <span class="btn-sep" aria-hidden="true"></span>
           <button type="button" id="range-5y">5Y</button>
           <button type="button" id="range-10y">10Y</button>
           <button type="button" id="range-20y">20Y</button>
@@ -45,7 +48,7 @@ td:nth-child(n+2):nth-child(-n+12), th:nth-child(n+2):nth-child(-n+12) { text-al
 
   <table>
   <thead>
-    <tr><th>Month</th><th>Debit ($bn)</th><th>Debit YoY</th><th>S&amp;P 500</th><th>S&amp;P YoY</th><th>Nasdaq-100</th><th>NDX YoY</th><th>Debit/SPX YoY</th><th>Debit/NDX YoY</th><th>Net Credit ($bn)</th><th>Debit/SPX</th><th>Baa–10Y</th><th>Regime</th></tr>
+    <tr><th>Month</th><th>Debit ($bn)</th><th>Debit YoY</th><th>S&amp;P 500</th><th>S&amp;P YoY</th><th>Nasdaq-100</th><th>NDX YoY</th><th>Debit/SPX YoY</th><th>Debit/NDX YoY</th><th>Net Credit ($bn)</th><th>Debit/SPX</th><th>Baa–10Y</th></tr>
   </thead>
   <tbody id="rows-body"></tbody>
   </table>
@@ -60,19 +63,44 @@ td:nth-child(n+2):nth-child(-n+12), th:nth-child(n+2):nth-child(-n+12) { text-al
 <script src="/static/terminal.js"></script>
 <script>
 const ROWS = {{ rows|tojson }};
-const HOT = {{ hot_yoy * 100 }};
 GT.initPage("{{ api_base }}");
 if (ROWS.length) {
-  const tbody = document.getElementById('rows-body');
+  const tbody = document.getElementById('rows-body'), zBtn = document.getElementById('yoy-z-toggle'), zNote = document.getElementById('yoy-z-note');
   const na = (v, fn) => v === null ? 'n/a' : fn(v);
   const fmtNum = v => v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const fmtPct = v => na(v, x => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`);
+  const fmtP = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+  const fmtPct = v => na(v, x => fmtP(x * 100));
+  const fmtZ = (v, trim) => { const n = +v.toFixed(2) || 0; return `${n > 0 ? '+' : ''}${trim ? n : n.toFixed(2)}σ`; };
   const mk = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  let yoyChart = null;
+  const MIN_Z_POINTS = 10;
+  const YOY_SERIES = [
+    ['debit_yoy', 'Debit YoY', '#f59e0b'], ['spx_yoy', 'S&P 500 YoY', '#38bdf8'], ['ndx_yoy', 'Nasdaq-100 YoY', '#f472b6'],
+    ['debit_per_spx_yoy', 'Debit/SPX YoY', '#2ecc71'], ['debit_per_ndx_yoy', 'Debit/NDX YoY', '#2dd4bf'],
+  ];
+  const Z_GUIDES = [
+    [0, 'rgba(215,221,228,0.45)', [4, 4]], [1, 'rgba(154,163,173,0.30)', [2, 4]], [2, 'rgba(255,158,27,0.55)', [4, 4]],
+  ].flatMap(([v, c, d]) => v ? [[v, c, d], [-v, c, d]] : [[v, c, d]]);
+  let yoyChart = null, isZ = false;
+  function zSeries(raw) {
+    const valid = raw.filter(Number.isFinite), n = valid.length;
+    const mean = n ? valid.reduce((a, b) => a + b, 0) / n : 0;
+    const sd = n >= MIN_Z_POINTS && Math.max(...valid) - Math.min(...valid) > 1e-9
+      ? Math.sqrt(valid.reduce((a, x) => a + (x - mean) ** 2, 0) / n) : 0;
+    return { data: raw.map(v => sd > 0 && Number.isFinite(v) ? (v - mean) / sd : null), mean };
+  }
   const cg = GT.createChartGroup((c, dash) => {
     if (c !== yoyChart) return;
-    const { ctx, chartArea: a, scales: { y } } = c, y0 = y.getPixelForValue(0);
-    if (y0 >= a.top && y0 <= a.bottom) dash(ctx, a.left, y0, a.right, y0, 'rgba(215,221,228,0.45)', [4, 4]);
+    const { ctx, chartArea: a, scales: { y } } = c;
+    const vis = isZ ? c.data.datasets.filter((_, i) => c.isDatasetVisible(i)) : [];
+    if (vis.length && !vis.some(d => d.data.some(Number.isFinite))) {
+      ctx.save(); ctx.fillStyle = '#9aa3ad'; ctx.font = "12px 'IBM Plex Mono', monospace"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(`Need ≥${MIN_Z_POINTS} months for z-score`, (a.left + a.right) / 2, (a.top + a.bottom) / 2, Math.max(0, a.right - a.left - 8));
+      ctx.restore(); return;
+    }
+    for (const [val, color, pat] of (isZ ? Z_GUIDES : [Z_GUIDES[0]])) {
+      const py = y.getPixelForValue(val);
+      if (py >= a.top && py <= a.bottom) dash(ctx, a.left, py, a.right, py, color, pat);
+    }
   });
   const pinY = cg.pinW(60);
   const debtScale = (position, color, drawGrid = false) => ({
@@ -85,13 +113,12 @@ if (ROWS.length) {
     cg.line('S&P 500', '#38bdf8', { yAxisID: 'y1' }),
     cg.line('Nasdaq-100', '#f472b6', { yAxisID: 'y2' }),
   ], { y: debtScale('left', '#f59e0b', true), y1: debtScale('right', '#38bdf8'), y2: debtScale('right', '#f472b6') });
-  const singleScales = { y: { ticks: cg.ticks, grid: cg.grid, afterFit: pinY }, y1: { display: true, position: 'right', grid: { display: false }, border: { display: false }, ticks: { display: false }, afterFit: cg.pinW(120) } };
-  yoyChart = cg.add('yoy-chart', [
-    cg.line('Debit YoY (%)', '#f59e0b'), cg.line('S&P 500 YoY (%)', '#38bdf8'), cg.line('Nasdaq-100 YoY (%)', '#f472b6'),
-    cg.line('Debit/SPX YoY (%)', '#2ecc71'), cg.line('Debit/NDX YoY (%)', '#2dd4bf'),
-    cg.line(`+${HOT}% Hot`, 'rgba(239,68,68,0.6)', { borderDash: [5, 5], borderWidth: 1 }),
-  ], singleScales);
-  const spreadChart = cg.add('spread-chart', [cg.line('Baa–10Y Spread (%)', '#c084fc')], singleScales);
+  const rightBlank = { display: true, position: 'right', grid: { display: false }, border: { display: false }, ticks: { display: false }, afterFit: cg.pinW(120) };
+  const yoyTicks = { ...cg.ticks, callback(v, i, t) { return isZ ? fmtZ(v, true) : Chart.Ticks.formatters.numeric.call(this, v, i, t); } };
+  const yoyTip = { tooltip: { callbacks: { label: ({ dataset: d, parsed: { y: v }, dataIndex: i }) =>
+    !Number.isFinite(v) ? '' : isZ ? `${d.label}: ${fmtZ(v)} (${fmtP(d.$raw[i])} · μ ${fmtP(d.$mean)})` : `${d.label}: ${fmtP(v)}` } } };
+  yoyChart = cg.add('yoy-chart', YOY_SERIES.map(([, name, color]) => cg.line(`${name} (%)`, color)), { y: { ticks: yoyTicks, grid: cg.grid, afterFit: pinY }, y1: rightBlank }, yoyTip);
+  const spreadChart = cg.add('spread-chart', [cg.line('Baa–10Y Spread (%)', '#c084fc')], { y: { ticks: cg.ticks, grid: cg.grid, afterFit: pinY }, y1: rightBlank });
   function syncDebtScales(series, isLog) {
     if (!debtChart) return;
     const scales = debtChart.options.scales, ids = ['y', 'y1', 'y2'];
@@ -106,7 +133,7 @@ if (ROWS.length) {
       max: rels.length && bases[i] ? bases[i] * maxM : undefined,
     }));
   }
-  GT.bindRange({
+  const range = GT.bindRange({
     getRows: () => ROWS, dateKey: 'month', unit: 'months', defaultSpan: 120,
     presets: [['range-5y', 60], ['range-10y', 120], ['range-20y', 240], ['range-all', null]],
     onRender(sub, isLog) {
@@ -116,7 +143,14 @@ if (ROWS.length) {
         const debtSeries = [sub.map(r => r.debit / 1000), sub.map(r => r.spx), sub.map(r => r.ndx)];
         syncDebtScales(debtSeries, isLog);
         cg.setData(debtChart, labels, debtSeries);
-        cg.setData(yoyChart, labels, [...['debit_yoy', 'spx_yoy', 'ndx_yoy', 'debit_per_spx_yoy', 'debit_per_ndx_yoy'].map(k => sub.map(r => r[k] === null ? null : r[k] * 100)), sub.map(() => HOT)]);
+        cg.setData(yoyChart, labels, YOY_SERIES.map(([k, name], i) => {
+          const raw = sub.map(r => r[k] == null ? null : r[k] * 100), ds = yoyChart.data.datasets[i];
+          ds.label = `${name} (${isZ ? 'Z' : '%'})`;
+          if (!isZ) return raw;
+          const { data, mean } = zSeries(raw);
+          ds.$raw = raw; ds.$mean = mean;
+          return data;
+        }));
         cg.setData(spreadChart, labels, [sub.map(r => r.baa_spread)]);
       }
       tbody.replaceChildren(...sub.slice().reverse().map(r => {
@@ -125,13 +159,18 @@ if (ROWS.length) {
           r.month, `$${fmtNum(r.debit / 1000)}`, fmtPct(r.debit_yoy), na(r.spx, fmtNum), fmtPct(r.spx_yoy),
           na(r.ndx, fmtNum), fmtPct(r.ndx_yoy), fmtPct(r.debit_per_spx_yoy), fmtPct(r.debit_per_ndx_yoy),
           `$${r.net_credit >= 0 ? '+' : '-'}${fmtNum(Math.abs(r.net_credit) / 1000)}`,
-          na(r.debit_per_spx, x => x.toFixed(1)), na(r.baa_spread, x => `${x.toFixed(2)}%`), r.regime || 'n/a',
+          na(r.debit_per_spx, x => x.toFixed(1)), na(r.baa_spread, x => `${x.toFixed(2)}%`),
         ];
         cells.forEach((t, i) => { const td = mk('td', i ? t : ''); if (!i) td.appendChild(mk('code', t)); tr.appendChild(td); });
         return tr;
       }));
     },
   });
+  zBtn.onclick = () => {
+    isZ = !isZ; zNote.hidden = !isZ;
+    zBtn.classList.toggle('active', isZ); zBtn.setAttribute('aria-pressed', String(isZ));
+    range.reapply();
+  };
 }
 </script>
 {% endblock %}

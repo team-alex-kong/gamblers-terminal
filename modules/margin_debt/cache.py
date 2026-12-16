@@ -9,7 +9,7 @@ from . import config, core
 _cache = StateCache(
     "margin_debt",
     lambda: core.compute(),
-    {"computed_at": None, "as_of": None, "rows": [], "latest": None, "rollover_at": None, "stale": False, "last_error": None},
+    {"computed_at": None, "as_of": None, "rows": [], "latest": None, "stale": False, "last_error": None},
 )
 get, refresh = _cache.get, _cache.refresh
 

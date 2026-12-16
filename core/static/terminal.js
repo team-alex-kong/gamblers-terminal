@@ -69,7 +69,7 @@ window.GT = (() => {
       },
     };
     const line = (label, borderColor, extra) => ({ label, data: [], borderColor, pointRadius: 0, borderWidth: 1.5, ...extra });
-    function add(id, datasets, scales) {
+    function add(id, datasets, scales, plugins) {
       if (typeof Chart === 'undefined') return null;
       const el = $(id);
       el.addEventListener('mouseleave', () => syncHover(null, null));
@@ -78,7 +78,7 @@ window.GT = (() => {
         options: {
           responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
           onHover: (_e, els, ch) => syncHover(ch, els.length ? els[0].index : null),
-          plugins: { legend: { labels: { color: '#d1d5db' } } }, scales: { x: { ticks, grid }, ...scales },
+          plugins: { legend: { labels: { color: '#d1d5db' } }, ...plugins }, scales: { x: { ticks, grid }, ...scales },
         },
       });
       charts.push(c);
